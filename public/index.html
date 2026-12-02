@@ -14,6 +14,8 @@
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
 
+<script src="/html2canvas.min.js"></script>
+<script src="/jspdf.umd.min.js"></script>
 </head>
 <body>
 <div id="root"></div>
@@ -113,7 +115,7 @@ function IkonKontak({tipe}){
 }
 
 function Kontak(){
-  // Titik Google Maps mengikuti pin lapak yang sudah diperbaiki sebelumnya.
+  // pin lokasi lapak sudah dibetulkan
   const peta="https://www.google.com/maps/search/?api=1&query=Toto+Juanda%2C+Pasar+Pecah+Kulit%2C+Mangga+Besar+IX%2C+Jakarta+Barat&query_place_id=ChIJHfxxFnf1aS4RTrfhhz_3Cp8";
   const petaEmbed="https://www.google.com/maps?q=Toto+Juanda%2C+Pasar+Pecah+Kulit%2C+Mangga+Besar+IX%2C+Pinangsia%2C+Jakarta+Barat&output=embed";
   const pesanWa="Halo, saya ingin bertanya tentang produk Anak Pertama.";
@@ -292,6 +294,46 @@ function Akun({onLogin}){
 
 
 
+async function unduhReceiptPDF(button, id){
+  const receipt=button.closest('.ap-modern-receipt');
+  if(!receipt||button.disabled)return;
+  button.disabled=true;
+  try{
+    if(!window.html2canvas||!window.jspdf?.jsPDF)throw new Error('Pustaka PDF belum dimuat. Periksa koneksi internet.');
+    if(document.fonts)await document.fonts.ready;
+    await Promise.all(Array.from(receipt.querySelectorAll('img')).map(img=>img.decode().catch(()=>{})));
+    const width=receipt.getBoundingClientRect().width;
+    const canvas=await window.html2canvas(receipt,{
+      scale:3,backgroundColor:'#ffffff',useCORS:true,logging:false,
+      onclone:async(doc,copy)=>{
+        copy.style.setProperty('width',width+'px','important');
+        copy.style.setProperty('max-height','none','important');
+        copy.style.setProperty('height','auto','important');
+        copy.style.setProperty('overflow','visible','important');
+        copy.style.setProperty('box-shadow','none','important');
+        copy.style.setProperty('border-radius','0','important');
+        const overlay=copy.parentElement;
+        overlay.style.cssText='position:absolute;inset:0 auto auto 0;display:block;padding:0;background:white;overflow:visible;width:'+width+'px;height:auto;';
+        copy.querySelectorAll('.ap-receipt-close,.ap-receipt-actions,.ap-copy-id,.ap-receipt-payment button').forEach(el=>el.remove());
+        const stamp=copy.querySelector('.ap-receipt-admin img');
+        if(stamp&&stamp.naturalWidth){
+          const filter=doc.defaultView.getComputedStyle(stamp).filter;
+          if(filter&&filter!=='none'){
+            const c=doc.createElement('canvas');c.width=stamp.naturalWidth;c.height=stamp.naturalHeight;
+            const ctx=c.getContext('2d');ctx.filter=filter;ctx.drawImage(stamp,0,0);
+            stamp.src=c.toDataURL('image/png');stamp.style.filter='none';await stamp.decode();
+          }
+        }
+      }
+    });
+    const w=canvas.width/3*0.75,h=canvas.height/3*0.75;
+    const pdf=new window.jspdf.jsPDF({orientation:w>h?'landscape':'portrait',unit:'pt',format:[w,h],compress:true});
+    pdf.addImage(canvas.toDataURL('image/png'),'PNG',0,0,w,h);
+    window.open(pdf.output('bloburl'), '_blank');
+  }catch(e){alert('PDF belum berhasil dibuat: '+e.message);}
+  finally{button.disabled=false;}
+}
+
 function ApReceiptIcon({name,size=19}){
  const common={fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round'};
  const shapes={
@@ -328,26 +370,25 @@ function BuktiPesanan({o,onClose,onRefresh,adminMode=false}){
   const receiptTitle=completed?'Pesanan Selesai':paid?'Pembayaran Berhasil':processing?'Pesanan Diproses':pending?'Menunggu Pembayaran':failed?'Transaksi Tidak Berhasil':'Detail Transaksi';
   const receiptDescription=completed?'Terima kasih telah berbelanja di Anak Pertama':paid?'Terima kasih telah berbelanja di Anak Pertama':processing?'Pesanan sedang disiapkan oleh toko':pending?'Selesaikan pembayaran sesuai rincian pesanan':'Rincian pesanan Anak Pertama';
   const salinId=()=>{if(navigator.clipboard)navigator.clipboard.writeText(String(o.id||''));};
-  return ReactDOM.createPortal(<div className="receipt-overlay ap-modern-overlay" role="dialog" aria-modal="true" aria-label="Bukti transaksi Anak Pertama">
+  return ReactDOM.createPortal(<div className="ap-modern-overlay" role="dialog" aria-modal="true" aria-label="Bukti transaksi Anak Pertama">
     <div className="ap-modern-receipt">
       <button className="ap-receipt-close" type="button" onClick={onClose} aria-label="Tutup bukti transaksi">×</button>
       <header className="ap-receipt-brand"><div className="ap-brand-mark"><img src={LOGO} alt="Logo Anak Pertama"/></div><div className="ap-brand-copy"><h2>Anak Pertama</h2><p>Toko Bumbu Dapur &amp; Rempah</p><p className="ap-brand-contact">Pasar Pecah Kulit, Jl. Mangga Besar IX, Jakarta Barat</p><p className="ap-brand-contact">WhatsApp: 0857-7079-7578</p></div></header>
-      <div className="ap-receipt-success"><div className={'ap-success-icon'+(positive?'':failed?' ap-failed-icon':' ap-pending-icon')}>{positive?'✓':processing?'↻':failed?'×':'⌛'}</div><h3>{receiptTitle}</h3><p>{receiptDescription}</p></div>
+      <div className="ap-receipt-success"><div className={'ap-success-icon'+(positive?'':failed?' ap-failed-icon':' ap-pending-icon')}><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/>{positive?<path d="m8 12 3 3 5-6"/>:failed?<path d="m9 9 6 6m0-6-6 6"/>:<path d="M12 7v5l3 2"/>}</svg></div><div><h3>{receiptTitle}</h3><p>{tanggal}</p></div></div>
       <section className="ap-receipt-meta" aria-label="Informasi transaksi">
-        <div><span className="ap-meta-icon"><ApReceiptIcon name="receipt"/></span><span>No. Transaksi</span><strong className="ap-id-value">{o.id}</strong><button type="button" className="ap-copy-id" onClick={salinId} title="Salin nomor transaksi" aria-label="Salin nomor transaksi"><ApReceiptIcon name="copy" size={17}/></button></div>
-        <div><span className="ap-meta-icon"><ApReceiptIcon name="calendar"/></span><span>Tanggal</span><strong>{tanggal}</strong></div>
-        <div><span className="ap-meta-icon"><ApReceiptIcon name="card"/></span><span>Metode Pembayaran</span><strong>{metode}</strong></div>
-        <div><span className="ap-meta-icon"><ApReceiptIcon name="shield"/></span><span>Status Pesanan</span><strong><em className={'ap-status-pill'+(positive?'':' ap-status-pending')}>{statusLabel}</em></strong></div>
+        <div><span>No. Transaksi</span><strong className="ap-id-value">{o.id}<button type="button" className="ap-copy-id" onClick={salinId} aria-label="Salin nomor transaksi"><ApReceiptIcon name="copy" size={14}/></button></strong></div>
+        <div><span>Metode pembayaran</span><strong>{metode}</strong></div>
+        <div><span>Status pesanan</span><strong className={positive?'ap-status-positive':failed?'ap-status-negative':'ap-status-waiting'}>{statusLabel}</strong></div>
       </section>
-      <div className="ap-section-heading"><span className="ap-basket-icon"><ApReceiptIcon name="basket"/></span><h4>Detail Pesanan</h4><i/></div>
-      <div className="ap-product-list">{(o.items||[]).map((x,i)=><div className="ap-product-row" key={i}><div className="ap-product-thumb"><FotoMini p={x}/></div><div className="ap-product-copy"><strong>{x.nama}</strong><span>{x.qty} × {rp(Number(x.harga)||0)}</span></div><strong className="ap-product-subtotal">{rp((Number(x.harga)||0)*(Number(x.qty)||0))}</strong></div>)}</div>
+      <div className="ap-section-heading"><h4>Rincian pembelian</h4></div>
+      <div className="ap-product-list">{(o.items||[]).map((x,i)=><div className="ap-product-row" key={i}><div className="ap-product-copy"><strong>{x.nama}</strong><span>{x.qty} × {rp(Number(x.harga)||0)}</span></div><strong className="ap-product-subtotal">{rp((Number(x.harga)||0)*(Number(x.qty)||0))}</strong></div>)}</div>
       <div className="ap-receipt-total"><strong>Total Pembayaran</strong><strong>{rp(Number(o.total)||0)}</strong></div>
       {pending&&o.metode==='qris'&&!adminMode&&<div className="ap-receipt-payment"><img className="qris-img" src={QRIS_IMG} alt="QRIS Anak Pertama"/><label>Nominal pembayaran (Rp)<input type="text" inputMode="numeric" placeholder="Masukkan nominal sesuai tagihan" value={nominal} onChange={e=>setNominal(e.target.value.replace(/\D/g,''))}/></label><small>{deadline?'Nominal sesuai. Proses otomatis sedang berjalan.':'Proses dimulai setelah nominal sesuai.'}</small></div>}
       {pending&&o.metode==='transfer'&&<div className="ap-receipt-payment rek"><b>{o.rekening?.bank||o.bank||'Bank'}</b><div className="no">{o.rekening?.no||'-'}</div><p>a.n. {o.rekening?.nama||'-'}</p><button className="btn kecil putih" onClick={()=>navigator.clipboard?.writeText(o.rekening?.no||'')}>Salin rekening</button></div>}
       {err&&<p className="err">{err}</p>}
-      <div className="ap-receipt-admin"><img src="/cap-anak-pertama.png" alt="Cap Anak Pertama" onError={e=>{e.currentTarget.style.display='none'}}/><div><span>Admin</span><strong>{o.adminNama||'-'}</strong></div></div>
-      <p className="ap-receipt-disclaimer">Status pembayaran dicatat oleh sistem toko dan bukan konfirmasi mutasi bank. Untuk kendala pesanan, hubungi toko dengan menyebut nomor transaksi.</p>
-      <div className="ap-receipt-actions"><button type="button" onClick={()=>window.print()}><ApReceiptIcon name="printer" size={18}/> Cetak Bukti Transaksi</button><button type="button" onClick={onClose}>Tutup</button></div>
+      <div className="ap-receipt-admin"><img src="cap-anak-pertama.png" alt="Cap Anak Pertama" onError={e=>{e.currentTarget.style.display='none'}}/><div><span>Admin</span><strong>{o.adminNama||'-'}</strong></div></div>
+      <p className="ap-receipt-thanks">Terima kasih telah berbelanja di Anak Pertama.</p><p className="ap-receipt-disclaimer">Status pembayaran dicatat oleh sistem toko dan bukan konfirmasi mutasi bank. Untuk kendala pesanan, hubungi toko dengan menyebut nomor transaksi.</p>
+      <div className="ap-receipt-actions"><button type="button" onClick={e=>unduhReceiptPDF(e.currentTarget,o.id)}><ApReceiptIcon name="printer" size={18}/> Cetak Bukti Transaksi</button><button type="button" onClick={onClose}>Tutup</button></div>
     </div>
   </div>,document.body);
 }
@@ -639,7 +680,7 @@ function Chat({buka,tutup}){
     else await new Promise(x=>setTimeout(x,700));
     setNgetik(false);setM(o=>[...o,{u:0,t:r}]);
   };
-  // Posisi popup hanya berubah saat header ditarik, bukan saat isi chat disentuh.
+  // popup cuma geser kalau header yang ditarik
   const popupRef=useRef(null);
   const dragRef=useRef(null);
   const [popupPos,setPopupPos]=useState(null);
